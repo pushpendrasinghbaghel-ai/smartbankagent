@@ -59,6 +59,13 @@ processors:
   # Dynatrace requires delta temporality for histograms/sums.
   cumulativetodelta: {}
 
+  # Drop UI polling and health-check spans (also removed at the source; this covers other emitters and older builds).
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'IsMatch(name, "^(GET|HEAD) /(healthz|admin/faults|admin/scenarios)$")'
+
 exporters:
   otlp/arize:
     endpoint: otlp.arize.com:443
@@ -76,11 +83,11 @@ service:
   pipelines:
     traces/arize:
       receivers: [otlp]
-      processors: [memory_limiter, redaction, resource/arize, batch]
+      processors: [memory_limiter, filter/noise, redaction, resource/arize, batch]
       exporters: [otlp/arize]
     traces/dynatrace:
       receivers: [otlp]
-      processors: [memory_limiter, redaction, transform/openinference_to_genai, batch]
+      processors: [memory_limiter, filter/noise, redaction, transform/openinference_to_genai, batch]
       exporters: [otlphttp/dynatrace]
     metrics/dynatrace:
       receivers: [otlp]

@@ -39,6 +39,13 @@ processors:
           - set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil
   cumulativetodelta: {}
 
+  # Drop UI polling and health-check spans (also removed at the source; this covers other emitters and older builds).
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'IsMatch(name, "^(GET|HEAD) /(healthz|admin/faults|admin/scenarios)$")'
+
 exporters:
   otlphttp/dynatrace:
     endpoint: ${env:DT_OTLP_ENDPOINT}
@@ -49,7 +56,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, redaction, transform/openinference_to_genai, batch]
+      processors: [memory_limiter, filter/noise, redaction, transform/openinference_to_genai, batch]
       exporters: [otlphttp/dynatrace]
     metrics:
       receivers: [otlp]

@@ -16,6 +16,13 @@ processors:
     limit_mib: 400
   batch: {}
 
+  # Drop UI polling and health-check spans (also removed at the source; this covers other emitters and older builds).
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'IsMatch(name, "^(GET|HEAD) /(healthz|admin/faults|admin/scenarios)$")'
+
 exporters:
   otlp/phoenix:
     endpoint: phoenix:4317
@@ -26,5 +33,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, filter/noise, batch]
       exporters: [otlp/phoenix]

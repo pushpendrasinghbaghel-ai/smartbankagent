@@ -101,6 +101,12 @@ Add `--dry-run` to score without writing to Arize.
 
 `uv run python scripts/demo_rehearsal.py --act 1` (Docker: `docker compose run --rm rehearsal --act 1`) resets the demo database and clears faults. The Admin page has the same buttons.
 
+## Keeping the trace view clean
+
+The UI polls `/admin/faults` for its fault banner and Docker probes `/healthz`; neither creates spans (excluded in the services and again in the
+collector). Admin *actions* (activate, clear, reset) are still traced as `admin.fault_change`, which is handy in Act 4. Traces from before this
+change can be hidden in Arize with the filter `name != 'GET /admin/faults'`, or in Dynatrace with `| filter span.name != "GET /admin/faults"`.
+
 ## If something goes wrong
 
 - **First reply takes 30 s**: cold model; run the warm-up above.

@@ -71,6 +71,10 @@ def init_telemetry(service_name: str, version: str = "0.1.0") -> None:
     SQLite3Instrumentor().instrument()
 
 
+# Health checks and the admin polling endpoints (action endpoints such as /admin/faults/clear stay traced).
+DEFAULT_EXCLUDED_URLS = "/healthz$,/admin/faults$,/admin/scenarios$"
+
+
 def instrument_fastapi(app) -> None:
     """Add server spans and W3C trace-context extraction to a FastAPI app."""
     if os.getenv("OTEL_SDK_DISABLED", "").lower() == "true":
@@ -78,4 +82,7 @@ def instrument_fastapi(app) -> None:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
     # Drop the noisy internal ASGI receive/send spans; keep one server span per request.
-    FastAPIInstrumentor.instrument_app(app, exclude_spans=["receive", "send"])
+    # Also skip endpoints polled by the UI / health checks: they would flood the trace views and say nothing about the agent.
+    # Comma-separated regexes searched in the request URL; override with SBA_TRACE_EXCLUDE_URLS (empty string = trace everything).
+    excluded = os.getenv("SBA_TRACE_EXCLUDE_URLS", DEFAULT_EXCLUDED_URLS)
+    FastAPIInstrumentor.instrument_app(app, exclude_spans=["receive", "send"], excluded_urls=excluded or None)

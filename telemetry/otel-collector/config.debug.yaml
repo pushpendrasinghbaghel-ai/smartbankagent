@@ -13,6 +13,13 @@ receivers:
 processors:
   batch: {}
 
+  # Drop UI polling and health-check spans (also removed at the source; this covers other emitters and older builds).
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'IsMatch(name, "^(GET|HEAD) /(healthz|admin/faults|admin/scenarios)$")'
+
 exporters:
   debug:
     verbosity: detailed
@@ -21,7 +28,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [filter/noise, batch]
       exporters: [debug]
     metrics:
       receivers: [otlp]
