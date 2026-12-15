@@ -11,7 +11,13 @@ const CUSTOMERS = [
   { id: "cust-demo-002", name: "Rohan Mehta" },
 ];
 const SUGGESTIONS = ["What is my balance?", "Show my last 5 transactions", "How much did I spend on dining?", "Transfer 5000 to Ravi"];
-const newSession = () => `sess-${crypto.randomUUID().slice(0, 8)}`;
+// crypto.randomUUID only exists in secure contexts (HTTPS or localhost); plain http://<ip> needs a fallback.
+const newSession = () => {
+  const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : Math.random().toString(16).slice(2).padEnd(8, "0");
+  return `sess-${id.slice(0, 8)}`;
+};
 
 export default function App() {
   const [hash, setHash] = useState(window.location.hash);
