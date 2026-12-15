@@ -57,20 +57,44 @@ Talking points: the LLM can never call `execute_transfer`; only plain code after
 
 ## Act 4: break it, then catch it with evals (5 min)
 
+**Break it (app UI)**
+
 1. Open `http://localhost:5173/#/admin`, activate **Hallucinated amounts**.
 2. Ask `What is my balance?`. The reply now says a wrong amount (INR 206,640 instead of 184,500). It looks perfectly normal in a log or a latency chart.
 3. Clear the scenario (Admin: Clear faults).
-4. Run the evals (below) and show the **groundedness** score drop for that turn, with the judge's explanation.
+
+**Catch it (Arize AX UI, no scripts)**
+
+4. Open the `smartbankagent` project and show the turn trace: the tool result says 184,500, the reply says 206,640. Nothing errored.
+5. Left sidebar, **Evaluators**. The **Eval Hub** tab already holds the SBA judges (SBA Groundedness, SBA Tool Use, SBA Routing and so on). Open **SBA Groundedness** to show the judge prompt: plain text, editable, versioned.
+6. Click **Use Evaluator** (or **New Task** on the **Running Eval Tasks** tab) and fill in:
+   - Name `Groundedness check`, data source: project `smartbankagent`.
+   - Evaluator: SBA Groundedness. Column mappings: `input` = `attributes.input.value`, `output` = `attributes.output.value`, `tool_calls` = `attributes.sba.tool_calls`.
+   - Filter: `attributes.sba.span_role = 'turn'` (one span per customer turn, so you score replies, not internal spans).
+   - Cadence: **One-Time Backfill** (not continuous), sampling 100%. Click **Create Task**.
+7. Evaluators, **Running Eval Tasks**, open the task, **View Logs**. Watch the run go from pending to success (about a minute).
+8. Click **View Evals**, or open the turn span and its **Evaluations** tab. Show the `hallucinated` label on the balance turn with the judge's explanation naming the 206,640 vs 184,500 mismatch. Other turns read `grounded`.
+
+Nothing here needs the repo. It is also the customer story: the judge is a prompt they own, and a task is a few clicks.
 
 Other scenarios worth a minute: **Slow LLM provider** (latency shows in both tools), **Fraud service outage** (the agent fails safe to medium risk), **Token / cost spike** (token counts jump in Dynatrace).
 
-## Running the evals
+**Notes on the UI flow**
+
+- Labels move between Arize releases (for example **One-Time Backfill** vs **Run once on historical data**). The path is always: Evaluators, new task on the project, pick a cadence, create. Check it once in your own workspace before presenting.
+- The eval index can lag a few minutes behind ingest. If the run scores 0 spans, wait a couple of minutes and run again.
+- Keep **continuous** off unless you want every new turn billed to the Azure judge.
+- Evals apply to spans from roughly the last 14 days.
+
+## Running the evals from a terminal (fallback or CI)
+
+Prefer the UI flow for live demos. These do the same thing from a shell.
 
 **Server-side (runs inside Arize, results appear on the spans):**
 ```bash
 SPACE="<your Arize space name or id>" MINUTES=60 ./observability-assets/arize/run_evals.sh
 ```
-Each task scores only the turns it applies to. About 1 minute. Then in Arize filter spans with `attributes.sba.span_role = 'turn'` and add the `eval.*` columns.
+Each task scores only the turns it applies to. About 1 minute. Then in Arize filter spans with `attributes.sba.span_role = 'turn'` and add the `eval.*` columns. `./observability-assets/arize/setup_evaluators.sh` (re)creates the judges and tasks.
 
 **Offline, native Linux:** `set -a; . ./.env; set +a; uv run sba-evals run --hours 1 --real-only --limit 20`
 
