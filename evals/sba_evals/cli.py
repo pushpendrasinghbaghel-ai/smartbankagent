@@ -46,16 +46,24 @@ def cmd_run(a) -> int:
     evals = evaluators.code_evaluators()
     if not a.no_llm:
         evals += evaluators.llm_evaluators(evaluators.make_llm(a.judge_model))
-    result = evaluate_dataframe(dataframe=turns, evaluators=evals, hide_tqdm_bar=True)
     names = [e.name for e in evals]
-    flat = _to_arize(pd.concat([turns[["context.span_id"]], result.drop(columns=turns.columns, errors="ignore")], axis=1), names)
+    cols: dict[str, list] = {}
+    for e in evals:
+        pred = evaluators.APPLIES.get(e.name)
+        sub = turns[turns.apply(pred, axis=1)] if pred else turns
+        scores = pd.Series([None] * len(turns), index=turns.index, dtype=object)
+        if len(sub):
+            res = evaluate_dataframe(dataframe=sub, evaluators=[e], hide_tqdm_bar=True)
+            scores.loc[sub.index] = res[f"{e.name}_score"].values
+        cols[f"{e.name}_score"] = scores.tolist()
+    flat = _to_arize(pd.concat([turns[["context.span_id"]], pd.DataFrame(cols)], axis=1), names)
+    flat = flat.dropna(how="all", subset=[c for c in flat.columns if c != "context.span_id"])
 
     print("\nresults (mean score; 1.0 = all passed)")
+    fails = turns.merge(flat, on="context.span_id", how="left")
     for n in names:
-        s = pd.to_numeric(flat[f"eval.{n}.score"], errors="coerce")
-        bad = flat[s == 0]
-        print(f"  {n:22s} {s.mean():.2f}   fails: {len(bad)}/{s.notna().sum()}")
-    fails = turns.join(flat.drop(columns="context.span_id"))
+        s = pd.to_numeric(fails[f"eval.{n}.score"], errors="coerce")
+        print(f"  {n:32s} {s.mean():.2f}   fails: {int((s == 0).sum())}/{s.notna().sum()}")
     for n in names:
         for _, r in fails[pd.to_numeric(fails[f'eval.{n}.score'], errors='coerce') == 0].head(3).iterrows():
             print(f"\n  [{n}] Q: {r['question'][:90]}\n      A: {r['answer'][:140]}\n      why: {r[f'eval.{n}.explanation'][:220]}")

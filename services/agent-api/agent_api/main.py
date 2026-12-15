@@ -25,7 +25,7 @@ from openinference.instrumentation.mcp import MCPInstrumentor  # noqa: E402
 LangChainInstrumentor().instrument()
 MCPInstrumentor().instrument()
 
-from . import faults  # noqa: E402
+from . import evidence, faults  # noqa: E402
 from .admin import router as admin_router  # noqa: E402
 from . import config as cfg  # noqa: E402
 from .graph import build_graph  # noqa: E402
@@ -100,6 +100,10 @@ async def _finish(session_id: str, req_customer: str, result: dict, root, span) 
     awaiting = "confirm" in (snap.next or ())
     reply = str(result["messages"][-1].content)
     span.set_attribute(SK.OUTPUT_VALUE, reply)
+    tools_called, tool_calls = evidence.summary()
+    span.set_attribute("sba.tools_called", tools_called)
+    span.set_attribute("sba.tool_calls", tool_calls)
+    span.set_attribute("sba.blocked", bool(result.get("blocked")))
     span.set_attribute("sba.span_role", "turn")  # stable, indexed marker: one per user turn; evaluator tasks filter on it
     span.set_attribute("router.route", result.get("route", ""))
     span.set_attribute("transfer.awaiting_confirmation", awaiting)
@@ -142,6 +146,7 @@ async def chat(req: ChatRequest):
     with using_attributes(session_id=session_id, user_id=req.customer_id, tags=["smartbankagent"],
                           metadata={"channel": req.channel, "app.version": "0.1.0"}):
         root = _stamp_root(req.message)
+        evidence.begin()
         with node_span("smartbank.session_turn", Kind.AGENT, input_value=req.message) as span:
             result = await graph.ainvoke(
                 {"messages": [HumanMessage(req.message)], "customer_id": req.customer_id, "blocked": False,
@@ -162,6 +167,7 @@ async def confirm(req: ConfirmRequest):
     with using_attributes(session_id=req.session_id, user_id=req.customer_id, tags=["smartbankagent"],
                           metadata={"channel": req.channel, "app.version": "0.1.0", "hitl": "true"}):
         root = _stamp_root(label, {"hitl.decision": "approve" if req.approve else "reject"})
+        evidence.begin()
         if (ctx := _paused_traces.pop(req.session_id, None)) is not None:
             root.add_link(ctx, {"link.type": "resumes"})  # connect to the turn that asked for confirmation
         with node_span("smartbank.session_turn", Kind.AGENT, input_value=label) as span:

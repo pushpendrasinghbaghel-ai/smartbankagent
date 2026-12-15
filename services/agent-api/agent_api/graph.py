@@ -26,7 +26,7 @@ from langgraph.graph.message import add_messages
 from openinference.semconv.trace import OpenInferenceSpanKindValues as Kind
 from openinference.semconv.trace import SpanAttributes as SK
 
-from . import config as cfg, guardrails, prompts
+from . import config as cfg, evidence, guardrails, prompts
 import random
 
 from . import faults
@@ -84,10 +84,13 @@ async def run_tool_agent(name: str, system: str, history: list[AnyMessage], tool
                 msgs.append(ToolMessage(content=f"tool {tc['name']} is not available", tool_call_id=tc["id"], name=tc["name"], status="error"))
                 continue
             try:
-                msgs.append(await t.ainvoke(tc, config))
+                tm = await t.ainvoke(tc, config)
+                msgs.append(tm)
+                evidence.record(tc["name"], tc["args"], getattr(tm, "content", tm), error=getattr(tm, "status", "") == "error")
             except Exception as e:  # surfaced to the model and recorded on the TOOL span
                 log.exception("tool failed: %s", tc["name"])
                 msgs.append(ToolMessage(content=f"tool error: {e}", tool_call_id=tc["id"], name=tc["name"], status="error"))
+                evidence.record(tc["name"], tc["args"], f"tool error: {e}", error=True)
     return AIMessage(content="Sorry, I couldn't complete that request. Please try again."), msgs
 
 
@@ -215,6 +218,10 @@ async def confirm(state: State, config: RunnableConfig):
         except Exception as e:
             log.exception("execute_transfer failed")
             data = {"error": str(e)}
+        evidence.record("system:execute_transfer", {"validation_id": pending["validation_id"], "confirmed_by_user": True,
+                                                    "beneficiary_name": pending["beneficiary_name"], "from_account": pending["from_account"],
+                                                    "amount": pending["amount"], "currency": pending["currency"]}, json.dumps(data, default=str),
+                        error=not (isinstance(data, dict) and data.get("status") == "completed"))
         if isinstance(data, dict) and data.get("status") == "completed":
             msg = (f"Done. INR {data['amount']} was sent to {pending['beneficiary_name']}. "
                    f"Reference {data['reference']} (transfer {data['transfer_id']}).")

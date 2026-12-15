@@ -71,6 +71,13 @@ API: `GET /admin/scenarios`, `POST /admin/scenarios/{id}/activate`, `POST /admin
 `POST /admin/reset-demo` (re-seeds balances and history, clears faults). Set `SBA_ADMIN_ENABLED=false` to disable.
 `python scripts/fault_smoke.py` runs every scenario and prints what a user would experience.
 
+## Live demo and evals
+
+- [docs/DEMO.md](docs/DEMO.md): a 20-minute demo script with the exact prompts to type, what to show in Arize and Dynatrace, and how to run and read the evals.
+- `observability-assets/arize/setup_evaluators.sh` registers the judges and per-turn tasks in your Arize space; `run_evals.sh` runs them.
+- `evals/` (`sba-evals`) is the offline runner: it scores recent turns with code checks and LLM judges and logs the results back to Arize.
+- `scripts/demo_rehearsal.py` fires the demo prompts so you can rehearse or pre-warm.
+
 ## Load generator
 
 ```bash

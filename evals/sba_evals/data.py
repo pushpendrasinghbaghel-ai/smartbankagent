@@ -65,6 +65,7 @@ def build_turns(spans: pd.DataFrame, real_model_only: bool = False) -> pd.DataFr
             "route": route,
             "tool_names": ", ".join(c["tool"] for c in calls) or "(none)",
             "tool_calls": "\n".join(f"- {c['tool']}({c['args']}) -> {'ERROR ' if c['error'] else ''}{c['result']}" for c in calls) or "(no tools were called)",
+            "blocked": _s(r.get("attributes.sba.blocked")).lower() == "true" or route == "",  # input guard stops before routing
             "executed": _s(r.get("attributes.transfer.executed")).lower() == "true",
             "guard_reason": _s(out_guard.iloc[0]["attributes.guardrail.reason"]) if len(out_guard) else "",
             "latency_ms": float(r["latency_ms"]) if pd.notna(r.get("latency_ms")) else None,

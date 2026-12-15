@@ -18,3 +18,4 @@ uv.lock.bak
 .eval-*.csv
 evals/sample.pkl
 .eval-*.log
+.rehearsal*.log
