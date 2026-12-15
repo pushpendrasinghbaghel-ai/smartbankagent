@@ -1,20 +1,178 @@
-# Phase 0: telemetry plumbing only. App services are added in Phase 1.
-# Pick a collector profile with COLLECTOR_CONFIG in .env (both | arize | dynatrace | phoenix | debug).
+# SmartBankAgent: the whole stack in containers.
+#   ./scripts/setup-env.sh          # creates .env (keys, telemetry destination, LLM)
+#   docker compose up -d --build    # starts everything; UI at http://localhost:5173
+#
+# Only the UI (5173), agent-api (8002) and the OTLP ports (4317/4318) are published, and only on BIND_ADDR
+# (default 127.0.0.1). The admin API can inject faults and reset data and has no auth: keep it off public networks.
+
+x-python-service: &python-service
+  image: smartbankagent/app:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  environment: &python-env
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-demo}
+
 services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.167.0
     command: ["--config=/etc/otelcol/config.yaml"]
-    env_file: .env
+    environment:
+      ARIZE_SPACE_ID: ${ARIZE_SPACE_ID:-}
+      ARIZE_API_KEY: ${ARIZE_API_KEY:-}
+      ARIZE_PROJECT_NAME: ${ARIZE_PROJECT_NAME:-smartbankagent}
+      ARIZE_PROJECT_VERSION: ${ARIZE_PROJECT_VERSION:-0.1.0}
+      DT_OTLP_ENDPOINT: ${DT_OTLP_ENDPOINT:-}
+      DT_API_TOKEN: ${DT_API_TOKEN:-}
     volumes:
       - ./telemetry/otel-collector/config.${COLLECTOR_CONFIG:-debug}.yaml:/etc/otelcol/config.yaml:ro
     ports:
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
+      - "${BIND_ADDR:-127.0.0.1}:4317:4317"   # OTLP gRPC
+      - "${BIND_ADDR:-127.0.0.1}:4318:4318"   # OTLP HTTP
     restart: unless-stopped
 
-  # Optional local Arize Phoenix (OSS). Enable with: docker compose --profile phoenix up
+  core-banking:
+    <<: *python-service
+    command: ["uvicorn", "core_banking.main:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    environment:
+      <<: *python-env
+      SBA_DB_PATH: /data/core_banking.db
+    volumes:
+      - bankdata:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      - otel-collector
+
+  fraud-check:
+    <<: *python-service
+    command: ["uvicorn", "fraud_check.main:app", "--host", "0.0.0.0", "--port", "8003", "--log-level", "warning"]
+    environment:
+      <<: *python-env
+      CORE_BANKING_URL: http://core-banking:8000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      core-banking:
+        condition: service_healthy
+
+  banking-mcp:
+    <<: *python-service
+    command: ["python", "-W", "ignore", "-m", "banking_mcp.server"]
+    environment:
+      <<: *python-env
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8001"
+      CORE_BANKING_URL: http://core-banking:8000
+      FRAUD_CHECK_URL: http://fraud-check:8003
+    healthcheck:   # the MCP endpoint is not plain HTTP, so check that the port accepts connections
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8001), 3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      core-banking:
+        condition: service_healthy
+      fraud-check:
+        condition: service_healthy
+
+  agent-api:
+    <<: *python-service
+    command: ["uvicorn", "agent_api.main:app", "--host", "0.0.0.0", "--port", "8002", "--log-level", "info"]
+    environment:
+      <<: *python-env
+      BANKING_MCP_URL: http://banking-mcp:8001/mcp
+      CORE_BANKING_URL: http://core-banking:8000
+      FRAUD_CHECK_URL: http://fraud-check:8003
+      # LLM: "mock" (default, no key) or any LiteLLM model string. Written by scripts/setup-env.sh.
+      SBA_LLM_MODEL: ${SBA_LLM_MODEL:-}
+      SBA_LLM_API_BASE: ${SBA_LLM_API_BASE:-}
+      SBA_LLM_API_KEY: ${SBA_LLM_API_KEY:-}
+      SBA_LLM_API_VERSION: ${SBA_LLM_API_VERSION:-}
+      AZURE_API_KEY: ${AZURE_API_KEY:-}
+      AZURE_API_BASE: ${AZURE_API_BASE:-}
+      AZURE_API_VERSION: ${AZURE_API_VERSION:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SBA_ADMIN_ENABLED: ${SBA_ADMIN_ENABLED:-true}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    depends_on:
+      banking-mcp:
+        condition: service_healthy
+
+  ui:
+    build: ./services/ui
+    image: smartbankagent/ui:local
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:5173:80"
+    depends_on:
+      agent-api:
+        condition: service_healthy
+
+  # --- tools: run on demand, e.g. `docker compose run --rm loadgen --users 3 --duration 120` ---------------
+  loadgen:
+    <<: *python-service
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["sba-loadgen", "--url", "http://agent-api:8002"]
+    depends_on:
+      agent-api:
+        condition: service_healthy
+
+  # Fires the demo prompts (docs/DEMO.md): `docker compose run --rm rehearsal` or `... rehearsal --act 4`
+  rehearsal:
+    <<: *python-service
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["python", "scripts/demo_rehearsal.py"]
+    environment:
+      <<: *python-env
+      SBA_API_URL: http://agent-api:8002
+    depends_on:
+      agent-api:
+        condition: service_healthy
+
+  # `docker compose run --rm evals run --hours 1 --real-only --limit 20` (scores recent turns, logs to Arize)
+  evals:
+    <<: *python-service
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["sba-evals"]
+    environment:
+      <<: *python-env
+      ARIZE_SPACE_ID: ${ARIZE_SPACE_ID:-}
+      ARIZE_API_KEY: ${ARIZE_API_KEY:-}
+      ARIZE_PROJECT_NAME: ${ARIZE_PROJECT_NAME:-smartbankagent}
+      AZURE_API_KEY: ${AZURE_API_KEY:-}
+      AZURE_API_BASE: ${AZURE_API_BASE:-}
+      AZURE_API_VERSION: ${AZURE_API_VERSION:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SBA_EVAL_MODEL: ${SBA_EVAL_MODEL:-${SBA_LLM_MODEL:-azure/gpt-5-mini}}
+      OTEL_SDK_DISABLED: "true"
+
+  # Optional local Arize Phoenix (OSS): `docker compose --profile phoenix up -d` with COLLECTOR_CONFIG=phoenix
   phoenix:
     image: arizephoenix/phoenix:latest
     profiles: ["phoenix"]
     ports:
-      - "6006:6006"   # UI
+      - "${BIND_ADDR:-127.0.0.1}:6006:6006"
+
+volumes:
+  bankdata:

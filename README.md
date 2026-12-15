@@ -7,9 +7,76 @@ All data is synthetic. Not a real banking product and not for production use.
 - Instrumented with **OpenTelemetry** and **OpenInference**; no vendor SDK in app code
 - One OTel Collector fans out to Arize AX and/or Dynatrace
 
-Design and roadmap: [docs/PLAN.md](docs/PLAN.md). Status: **Phase 0 (telemetry plumbing)**.
+Design and roadmap: [docs/PLAN.md](docs/PLAN.md). Demo script: [docs/DEMO.md](docs/DEMO.md).
 
-## Run the app locally (no Docker)
+## Quick start: Linux with Docker
+
+The whole stack (UI, agent API, MCP server, core banking, fraud check, OpenTelemetry Collector) runs in containers.
+You do not need Python or Node on the host.
+
+**Prerequisites:** Docker Engine 24+ with the Compose v2 plugin (`docker compose version`), git, about 4 GB of free disk,
+and outbound HTTPS (image pulls, and your Arize / Dynatrace / LLM endpoints).
+Install Docker: https://docs.docker.com/engine/install/ , then let your user run it: `sudo usermod -aG docker $USER` and log in again.
+
+```bash
+git clone https://github.com/<you>/smartbankagent.git && cd smartbankagent
+./scripts/setup-env.sh          # asks where traces go and which LLM to use, writes .env (chmod 600)
+./scripts/doctor.sh             # optional preflight: Docker, Compose, free ports, .env
+docker compose up -d --build    # first build takes a few minutes
+docker compose ps               # wait until everything is "healthy"
+```
+
+Open **http://localhost:5173** (chat UI) and **http://localhost:5173/#/admin** (demo controls). On a remote server, tunnel the port
+(`ssh -L 5173:localhost:5173 user@server`) or set `BIND_ADDR=0.0.0.0` in `.env` (the admin API has no authentication, so only on a trusted network).
+
+### What `setup-env.sh` configures
+
+| Choice | Options | Variables it writes |
+|---|---|---|
+| Where traces go | `debug` (collector log only), `arize`, `dynatrace`, `both`, `phoenix` | `COLLECTOR_CONFIG`, `ARIZE_SPACE_ID`, `ARIZE_API_KEY`, `ARIZE_PROJECT_NAME`, `DT_OTLP_ENDPOINT`, `DT_API_TOKEN` |
+| LLM for the agents | `mock` (no key, default), `azure`, `openai`, `anthropic`, `custom` (any LiteLLM model) | `SBA_LLM_MODEL`, `AZURE_API_KEY`, `AZURE_API_BASE`, `AZURE_API_VERSION`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `SBA_LLM_API_*` |
+| Exposure | `127.0.0.1` (default) or `0.0.0.0` | `BIND_ADDR` |
+
+Secrets are read without echo and never printed back (only a masked tail). Re-running keeps your previous answers as defaults and
+backs up the old file. It only writes the values your choices need, so unrelated variables in your shell do not leak into `.env`.
+Unattended setup (CI, provisioning): export the variables and run `./scripts/setup-env.sh --non-interactive --telemetry both --llm azure`.
+Validate later with `./scripts/setup-env.sh --check`. `.env.example` documents every variable.
+
+- **Dynatrace token scopes:** `openTelemetryTrace.ingest`, `metrics.ingest`, `logs.ingest`; the endpoint looks like `https://<env-id>.live.dynatrace.com/api/v2/otlp`.
+- **Azure OpenAI / AI Foundry:** the base URL is the resource root only; the model is your *deployment name* (`azure/<deployment>`); reasoning models need a recent `AZURE_API_VERSION`.
+- **Phoenix (local, OSS):** choose `phoenix`, then `docker compose --profile phoenix up -d --build`; UI on port 6006.
+
+### Day-to-day
+
+```bash
+docker compose logs -f agent-api            # follow one service (also: core-banking, banking-mcp, fraud-check, otel-collector)
+docker compose down                         # stop, keep demo data
+docker compose down -v                      # stop and delete the demo database
+docker compose up -d --build agent-api      # rebuild one service after a code change
+```
+
+Tools run on demand from the same image (profile `tools`), with no host install:
+
+```bash
+docker compose run --rm rehearsal                       # fire the demo prompts (--act 4 = hallucination scenario)
+docker compose run --rm loadgen --users 3 --duration 120 --script "slow_llm@30,clear@90"
+docker compose run --rm evals run --hours 1 --real-only --limit 20     # score recent turns, log to Arize
+```
+
+Server-side Arize evaluators and tasks (`observability-assets/arize/setup_evaluators.sh`, `run_evals.sh`) use the `ax` CLI;
+install and log in per the Arize docs, then follow [docs/DEMO.md](docs/DEMO.md).
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `permission denied ... docker.sock` | add your user to the `docker` group and log in again |
+| Port already in use | `./scripts/doctor.sh` shows which; stop the other process |
+| A service stays `unhealthy` | `docker compose logs <service>`; `agent-api` waits for the MCP server, which waits for core-banking and fraud-check |
+| Traces missing in Arize / Dynatrace | `docker compose logs otel-collector` shows export errors (wrong key, space ID or endpoint); re-run `./scripts/setup-env.sh` then `docker compose up -d` |
+| First chat reply is slow (about 30 s) | cold LLM connection; the agent warms up at start, give it a minute |
+
+## Run the app locally (no Docker, Windows or any OS with uv)
 
 Prereqs: [uv](https://docs.astral.sh/uv/), and the collector running (`.\scripts\run-collector.ps1`, see Phase 0 below).
 

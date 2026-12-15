@@ -6,7 +6,8 @@ The same prompts are listed in docs/DEMO.md for the live demo."""
 import argparse, sys, time
 import httpx
 
-API = "http://127.0.0.1:8002"
+import os
+API = os.environ.get("SBA_API_URL", "http://127.0.0.1:8002")
 CUST = "cust-demo-001"
 
 ACTS = {

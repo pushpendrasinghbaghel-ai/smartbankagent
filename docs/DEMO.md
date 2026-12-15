@@ -5,6 +5,11 @@ Arize answers "was the AI right?"; Dynatrace answers "is the system healthy and 
 
 ## Before you start (5 min)
 
+**On Linux with Docker** (see the README quick start): `./scripts/setup-env.sh && docker compose up -d --build`, then
+`docker compose run --rm rehearsal` to warm the model (it also resets the demo data). Skip steps 1 and 2 below.
+Everything else in this guide is identical; the UI is at `http://localhost:5173`.
+
+
 1. Services up (see README "Run it"): collector (`both`), core-banking :8000, MCP :8001, fraud-check :8003, agent-api :8002 on the real model, UI :5173.
 2. Reset data and warm the model: `uv run python scripts/demo_rehearsal.py --act 1` (about 30 s; the first call after a cold start is slow).
 3. Open three tabs: the UI (`http://localhost:5173`), Arize project **smartbankagent**, Dynatrace (GenAI observability / Notebooks).
@@ -65,6 +70,8 @@ SPACE="<your Arize space name or id>" MINUTES=60 ./observability-assets/arize/ru
 ```
 Each task scores only the turns it applies to. About 1 minute. Then in Arize filter spans with `attributes.sba.span_role = 'turn'` and add the `eval.*` columns.
 
+**Offline, in Docker:** `docker compose run --rm evals run --hours 1 --real-only --limit 20`
+
 **Offline (local, any space, includes extra code checks):**
 ```bash
 powershell scripts\run-service.ps1 evals "uv run sba-evals run --hours 1 --real-only --limit 20"
@@ -88,7 +95,7 @@ Add `--dry-run` to score without writing to Arize.
 
 ## Reset between runs
 
-`uv run python scripts/demo_rehearsal.py --act 1` resets the demo database and clears faults. The Admin page has the same buttons.
+`uv run python scripts/demo_rehearsal.py --act 1` (Docker: `docker compose run --rm rehearsal --act 1`) resets the demo database and clears faults. The Admin page has the same buttons.
 
 ## If something goes wrong
 

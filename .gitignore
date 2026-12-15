@@ -19,3 +19,5 @@ uv.lock.bak
 evals/sample.pkl
 .eval-*.log
 .rehearsal*.log
+.env.bak*
+*.env.bak*
