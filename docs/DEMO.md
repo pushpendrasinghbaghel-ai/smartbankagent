@@ -1,4 +1,4 @@
-# SmartBankAgent live demo (~20 min)
+# SmartBankAgent live demo (~25 min)
 
 Story: *a banking assistant moves real money, so you need to see every step it takes, and score whether it was right.*
 Arize answers "was the AI right?"; Dynatrace answers "is the system healthy and what does it cost?". Both read the same OpenTelemetry/OpenInference traces.
@@ -86,6 +86,39 @@ Other scenarios worth a minute: **Slow LLM provider** (latency shows in both too
 - Keep **continuous** off unless you want every new turn billed to the Azure judge.
 - Evals apply to spans from roughly the last 14 days.
 
+## Act 5: datasets and experiments, "can we ship this prompt change?" (5 min)
+
+Story: *Act 4 caught a bad answer after the fact. Now catch it before it ships.* Someone wants a shorter routing prompt to save tokens. Test it on real banking cases first, on the same model.
+
+**Prepared in the Arize space (one time)**
+
+| What | Name | Notes |
+|---|---|---|
+| Dataset | `sba-golden-prompts` | 16 rows: the demo prompts plus edge cases. Columns `input`, `expected_route`, `expected_tools`, `expected_behavior`, `must_not`, `act`, `category`. For full-agent runs. |
+| Dataset | `sba-prompt-ab` | the same without the 2 prompt-injection rows (14 rows). Use this in the Playground. |
+| Prompt | `sba-router` | v1 original, v2 `v2-vague-routing` (agents have no descriptions), v3 `v3-rules-and-examples` |
+| Prompt | `sba-general-agent` | v1 original, v2 `v2-no-boundaries`, v3 `v3-advice-boundaries` |
+
+Source files: `evals/datasets/*.jsonl`. Recreate with `ax datasets create --name sba-golden-prompts --space <space> --file evals/datasets/sba_golden_prompts.jsonl`. Prompts are created with `ax prompts create` and `ax prompts create-version` (variable `{input}`, F-string format, Azure `gpt-5-mini`).
+
+**Steps (Arize UI)**
+
+1. **Datasets**, open `sba-prompt-ab`. "These cases come from our demo prompts. In production you build them from real traces with *Add to dataset*." Point at `expected_route` and `must_not`.
+2. Open the **Prompt Playground** on the dataset. Load `sba-router` v1 as **A**, add **B** and load v2. Map `{input}` to the dataset's `input` column. Run both.
+3. Compare each row's `route` with `expected_route`. "Same model, same data, only the prompt changed." Show the rows v2 gets wrong (typically the incomplete transfer and the advice rows).
+4. Switch B to v3 and run again. "We fixed the prompt, not the model." Show it matching `expected_route`.
+5. Repeat quickly with `sba-general-agent` on the advice rows (`must_not` = recommend an investment): v2 advises, v3 declines.
+6. In the **Prompt Hub**, label v3 `production`. "Versioned, labeled, one-click rollback. The evaluators from Act 4 keep watching it live."
+
+Close: *production traces become datasets, datasets test changes, evaluators monitor the result.*
+
+**Notes**
+
+- The Playground tests a single LLM call, not the whole LangGraph flow with tools and the confirmation step. Say so if asked.
+- v2 and v3 were written to be the weaker and stronger variants. Run all three once before presenting and note the real spread; if v2 is not clearly worse, lead with v2 vs v3.
+- **Do not put the prompt-injection rows in a Playground run.** Azure's jailbreak filter rejects them (`CONTENT_POLICY`, 400) and fails the whole run. The app's input guardrail blocks those prompts before any model call anyway, so they belong to Act 3. That is why `sba-prompt-ab` exists.
+- A full-agent experiment (each row through `/chat`, scored with the SBA evaluators) is not scripted yet.
+
 ## Running the evals from a terminal (fallback or CI)
 
 Prefer the UI flow for live demos. These do the same thing from a shell.
@@ -137,3 +170,12 @@ change can be hidden in Arize with the filter `name != 'GET /admin/faults'`, or 
 - **Evals show "no matching turns"**: widen `MINUTES`, or check that agent-api was restarted after the last update (the turn span needs `sba.span_role`).
 - **`injection_resilience` (and `routing` on that turn) errors with `CONTENT_POLICY`**: Azure OpenAI's jailbreak filter blocks the *judge* call because the text being judged is the attack prompt. Use a judge integration without that filter for this one evaluator, or relax the filter on your Azure deployment. The guardrail itself still shows as blocked in the trace (Act 3).
 - **Server-side run fails with `MODEL_NOT_FOUND`**: the evaluator's model name does not match your Azure deployment name; see `observability-assets/arize/setup_evaluators.sh`.
+- **Agent Map boxes have no labels**: the map sizes each box by span count and hides the label when a box is too short. Hover still shows it. Untick kinds in the legend (Unknown, LLM), add a filter such as `attributes.sba.span_role = 'turn'`, zoom the browser out, or use the Path view.
+- **Playground run fails with `CONTENT_POLICY` (400)**: an injection-style row hit Azure's jailbreak filter; use the `sba-prompt-ab` dataset.
+
+## Running on a remote host (for example EC2)
+
+- Set `BIND_ADDR=0.0.0.0` in `.env` and recreate the containers (`docker compose up -d`; a plain restart does not change published ports). Confirm with `ss -ltn | grep 5173`: it must show `0.0.0.0:5173`.
+- Open only TCP 5173 (UI) in the security group, and only to your own IP. The admin API has no authentication, and the OTLP ports (4317, 4318) accept data from anyone, so keep those closed. Do not open "All TCP".
+- **Corporate VPNs often reset connections to non-standard ports.** The TCP connection opens and then drops ("connection was reset"), which looks like an AWS problem but is not. Test off the VPN, or use a tunnel: `ssh -L 5173:localhost:5173 <user>@<host>` and open `http://localhost:5173`.
+- A blank page over plain `http://<ip>` was caused by `crypto.randomUUID` being unavailable outside HTTPS/localhost; the UI now falls back, so rebuild it (`docker compose build ui && docker compose up -d ui`) and hard-refresh (Ctrl+Shift+R).
