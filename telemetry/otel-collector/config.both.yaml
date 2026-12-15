@@ -1,0 +1,92 @@
+# SmartBankAgent OTel Collector: fan-out to Arize AX (traces) and Dynatrace (traces, metrics, logs).
+# Apps send OTLP (OpenInference + OTel semconv) to this collector only; no vendor config in app code.
+# Other profiles: config.arize.yaml, config.dynatrace.yaml, config.phoenix.yaml, config.debug.yaml
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins: ["http://localhost:*"]   # browser OTel from the React UI
+          allowed_headers: ["*"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+  batch: {}
+
+  # Mask obvious PII-looking values before data leaves the demo environment.
+  redaction:
+    allow_all_keys: true
+    blocked_values:
+      - "\\b\\d{12,19}\\b"                         # long digit runs (card / account numbers)
+      - "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"  # emails
+    summary: info
+
+  # Arize AX project routing (OpenInference resource attributes).
+  resource/arize:
+    attributes:
+      - key: model_id
+        value: ${env:ARIZE_PROJECT_NAME}
+        action: upsert
+      - key: model_version
+        value: ${env:ARIZE_PROJECT_VERSION}
+        action: upsert
+
+  # Dynatrace GenAI views are built on OTel GenAI semantic conventions (gen_ai.*).
+  # Apps emit OpenInference natively; this adds gen_ai.* copies for Dynatrace ONLY.
+  # NOTE: verify attribute names against current Dynatrace + OTel GenAI semconv (Phase 0 task).
+  transform/openinference_to_genai:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["gen_ai.operation.name"], "chat") where attributes["openinference.span.kind"] == "LLM"
+          - set(attributes["gen_ai.operation.name"], "execute_tool") where attributes["openinference.span.kind"] == "TOOL"
+          - set(attributes["gen_ai.operation.name"], "invoke_agent") where attributes["openinference.span.kind"] == "AGENT"
+          - set(attributes["gen_ai.request.model"], attributes["llm.model_name"]) where attributes["llm.model_name"] != nil
+          - set(attributes["gen_ai.provider.name"], attributes["llm.provider"]) where attributes["llm.provider"] != nil
+          - set(attributes["gen_ai.usage.input_tokens"], attributes["llm.token_count.prompt"]) where attributes["llm.token_count.prompt"] != nil
+          - set(attributes["gen_ai.usage.output_tokens"], attributes["llm.token_count.completion"]) where attributes["llm.token_count.completion"] != nil
+          - set(attributes["gen_ai.tool.name"], attributes["tool.name"]) where attributes["tool.name"] != nil
+          - set(attributes["gen_ai.agent.name"], attributes["agent.name"]) where attributes["agent.name"] != nil
+          - set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil
+
+  # Dynatrace requires delta temporality for histograms/sums.
+  cumulativetodelta: {}
+
+exporters:
+  otlp/arize:
+    endpoint: otlp.arize.com:443
+    headers:
+      space_id: ${env:ARIZE_SPACE_ID}
+      api_key: ${env:ARIZE_API_KEY}
+  otlphttp/dynatrace:
+    endpoint: ${env:DT_OTLP_ENDPOINT}   # https://<env-id>.live.dynatrace.com/api/v2/otlp
+    headers:
+      Authorization: "Api-Token ${env:DT_API_TOKEN}"
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces/arize:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, resource/arize, batch]
+      exporters: [otlp/arize]
+    traces/dynatrace:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, transform/openinference_to_genai, batch]
+      exporters: [otlphttp/dynatrace]
+    metrics/dynatrace:
+      receivers: [otlp]
+      processors: [memory_limiter, cumulativetodelta, batch]
+      exporters: [otlphttp/dynatrace]
+    logs/dynatrace:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, batch]
+      exporters: [otlphttp/dynatrace]

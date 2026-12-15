@@ -1,0 +1,45 @@
+# Arize AX only (traces).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins: ["http://localhost:*"]
+          allowed_headers: ["*"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+  batch: {}
+  redaction:
+    allow_all_keys: true
+    blocked_values:
+      - "\\b\\d{12,19}\\b"
+      - "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+    summary: info
+  resource/arize:
+    attributes:
+      - key: model_id
+        value: ${env:ARIZE_PROJECT_NAME}
+        action: upsert
+      - key: model_version
+        value: ${env:ARIZE_PROJECT_VERSION}
+        action: upsert
+
+exporters:
+  otlp/arize:
+    endpoint: otlp.arize.com:443
+    headers:
+      space_id: ${env:ARIZE_SPACE_ID}
+      api_key: ${env:ARIZE_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, resource/arize, batch]
+      exporters: [otlp/arize]

@@ -1,0 +1,32 @@
+# Per-agent configuration. `model` is a LiteLLM model string (e.g. "gpt-4o-mini",
+# "anthropic/claude-sonnet-4-5", "bedrock/...", "ollama/llama3") or "mock" (deterministic, no API key).
+# llm_params: extra provider params per agent. reasoning_effort (minimal|low|medium|high) trades reasoning depth for latency on
+# reasoning models such as gpt-5-mini; models without it ignore it (LiteLLM drop_params).
+# Override at runtime with SBA_LLM_MODEL (all agents) or SBA_LLM_MODEL_<AGENT> (one agent).
+default_model: mock
+max_steps: 6        # max LLM/tool iterations per sub-agent turn (prevents runaway loops)
+
+agents:
+  supervisor:
+    description: Classifies intent and routes to a specialist agent.
+    llm_params: {reasoning_effort: minimal}
+  statement:
+    enabled: true
+    description: balances, recent transactions, monthly statements and spend summaries
+    llm_params: {reasoning_effort: low}
+    tools: [list_accounts, get_balance, list_transactions, get_statement]
+  transfer:
+    enabled: true
+    description: moving money to a saved beneficiary (always asks the user to confirm)
+    llm_params: {reasoning_effort: low}
+    # execute_transfer is deliberately NOT here: it runs only in the post-confirmation graph node, never via an LLM
+    tools: [list_beneficiaries, validate_transfer]
+  fraud_risk:
+    enabled: false          # internal agent, called by the transfer agent as a tool (not routable by the supervisor)
+    description: risk scoring for proposed transfers
+    llm_params: {reasoning_effort: minimal}
+    tools: [fraud_check]
+  general:
+    enabled: true
+    description: product questions, greetings and anything out of scope
+    llm_params: {reasoning_effort: minimal}

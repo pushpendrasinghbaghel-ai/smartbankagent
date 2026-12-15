@@ -1,0 +1,20 @@
+# Phase 0: telemetry plumbing only. App services are added in Phase 1.
+# Pick a collector profile with COLLECTOR_CONFIG in .env (both | arize | dynatrace | phoenix | debug).
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    env_file: .env
+    volumes:
+      - ./telemetry/otel-collector/config.${COLLECTOR_CONFIG:-debug}.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    restart: unless-stopped
+
+  # Optional local Arize Phoenix (OSS). Enable with: docker compose --profile phoenix up
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    profiles: ["phoenix"]
+    ports:
+      - "6006:6006"   # UI
