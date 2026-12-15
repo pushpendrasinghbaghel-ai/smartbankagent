@@ -76,7 +76,45 @@ install and log in per the Arize docs, then follow [docs/DEMO.md](docs/DEMO.md).
 | Traces missing in Arize / Dynatrace | `docker compose logs otel-collector` shows export errors (wrong key, space ID or endpoint); re-run `./scripts/setup-env.sh` then `docker compose up -d` |
 | First chat reply is slow (about 30 s) | cold LLM connection; the agent warms up at start, give it a minute |
 
-## Run the app locally (no Docker, Windows or any OS with uv)
+## Quick start: Linux without Docker
+
+Same stack, running as plain processes. Useful on machines where Docker is not allowed or when you want to edit and debug the code.
+
+**Prerequisites:** `git`, `curl`, `tar`, [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for you), and Node 20+ for the chat UI (skip with `--no-ui`).
+Linux x86_64 or arm64; macOS also works.
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh        # if uv is not installed (then open a new shell)
+git clone https://github.com/<you>/smartbankagent.git && cd smartbankagent
+./scripts/setup-env.sh            # same questions as the Docker path; writes .env (chmod 600)
+./scripts/doctor.sh --native      # optional preflight: uv, Node, curl, free ports
+./scripts/local.sh up             # installs dependencies, downloads the collector, starts everything, waits until healthy
+```
+
+Open **http://localhost:5173** and **http://localhost:5173/#/admin**. `local.sh` starts, in order: OpenTelemetry Collector (a verified
+`otelcol-contrib` binary downloaded into `.tools/`), core-banking, fraud-check, the MCP server, agent-api and the UI (Vite).
+Backend services listen on `127.0.0.1` (the UI follows `BIND_ADDR`). PIDs and logs live in `.run/`.
+
+```bash
+./scripts/local.sh status            # what is running (a collector you started yourself shows as "external")
+./scripts/local.sh logs agent-api    # tail one service; no argument tails all
+./scripts/local.sh restart agent-api # after changing code or .env
+./scripts/local.sh down              # stop everything it started
+./scripts/local.sh up --no-collector # you run your own collector (or none): ./scripts/run-collector.sh both
+```
+
+The tools run straight from the repo with uv. Load your `.env` first (`set -a; . ./.env; set +a`), because the evals read `ARIZE_*` and your LLM key from the environment:
+
+```bash
+uv run python scripts/demo_rehearsal.py                 # fire the demo prompts (--act 4 = hallucination scenario)
+uv run sba-loadgen --users 3 --duration 120 --script "slow_llm@30,clear@90"
+uv run sba-evals run --hours 1 --real-only --limit 20   # score recent turns, log to Arize
+```
+
+Server-side Arize evaluators and tasks use the `ax` CLI (`observability-assets/arize/setup_evaluators.sh`, `run_evals.sh`); see [docs/DEMO.md](docs/DEMO.md).
+To run under systemd instead, create one unit per service using the command lines in `scripts/local.sh`.
+
+## Windows (PowerShell, no Docker)
 
 Prereqs: [uv](https://docs.astral.sh/uv/), and the collector running (`.\scripts\run-collector.ps1`, see Phase 0 below).
 

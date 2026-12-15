@@ -21,3 +21,4 @@ evals/sample.pkl
 .rehearsal*.log
 .env.bak*
 *.env.bak*
+.run/

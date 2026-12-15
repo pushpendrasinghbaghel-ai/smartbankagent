@@ -9,6 +9,8 @@ Arize answers "was the AI right?"; Dynatrace answers "is the system healthy and 
 `docker compose run --rm rehearsal` to warm the model (it also resets the demo data). Skip steps 1 and 2 below.
 Everything else in this guide is identical; the UI is at `http://localhost:5173`.
 
+**On Linux without Docker:** `./scripts/setup-env.sh && ./scripts/local.sh up`, then `uv run python scripts/demo_rehearsal.py` to warm the model.
+
 
 1. Services up (see README "Run it"): collector (`both`), core-banking :8000, MCP :8001, fraud-check :8003, agent-api :8002 on the real model, UI :5173.
 2. Reset data and warm the model: `uv run python scripts/demo_rehearsal.py --act 1` (about 30 s; the first call after a cold start is slow).
@@ -69,6 +71,8 @@ Other scenarios worth a minute: **Slow LLM provider** (latency shows in both too
 SPACE="<your Arize space name or id>" MINUTES=60 ./observability-assets/arize/run_evals.sh
 ```
 Each task scores only the turns it applies to. About 1 minute. Then in Arize filter spans with `attributes.sba.span_role = 'turn'` and add the `eval.*` columns.
+
+**Offline, native Linux:** `set -a; . ./.env; set +a; uv run sba-evals run --hours 1 --real-only --limit 20`
 
 **Offline, in Docker:** `docker compose run --rm evals run --hours 1 --real-only --limit 20`
 
