@@ -100,6 +100,7 @@ async def _finish(session_id: str, req_customer: str, result: dict, root, span) 
     awaiting = "confirm" in (snap.next or ())
     reply = str(result["messages"][-1].content)
     span.set_attribute(SK.OUTPUT_VALUE, reply)
+    span.set_attribute("sba.span_role", "turn")  # stable, indexed marker: one per user turn; evaluator tasks filter on it
     span.set_attribute("router.route", result.get("route", ""))
     span.set_attribute("transfer.awaiting_confirmation", awaiting)
     root.set_attribute(SK.OUTPUT_VALUE, reply)

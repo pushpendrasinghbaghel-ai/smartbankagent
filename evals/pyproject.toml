@@ -1,0 +1,21 @@
+[project]
+name = "sba-evals"
+version = "0.1.0"
+description = "SmartBankAgent: LLM-as-judge and code evals over Arize AX traces"
+requires-python = ">=3.11"
+dependencies = [
+  "arize[Tracing]>=8",
+  "arize-phoenix-evals>=2",
+  "pandas>=2",
+  "litellm",
+]
+
+[project.scripts]
+sba-evals = "sba_evals.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sba_evals"]

@@ -13,3 +13,8 @@ services/core-banking-svc/data/
 *.db-shm
 *.db-wal
 uv.lock.bak
+
+# eval outputs
+.eval-*.csv
+evals/sample.pkl
+.eval-*.log
