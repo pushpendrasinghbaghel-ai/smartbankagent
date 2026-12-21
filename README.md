@@ -46,6 +46,34 @@ Validate later with `./scripts/setup-env.sh --check`. `.env.example` documents e
 - **Azure OpenAI / AI Foundry:** the base URL is the resource root only; the model is your *deployment name* (`azure/<deployment>`); reasoning models need a recent `AZURE_API_VERSION`.
 - **Phoenix (local, OSS):** choose `phoenix`, then `docker compose --profile phoenix up -d --build`; UI on port 6006.
 
+### Put it behind GitHub login (Dynatrace employees only)
+
+The app itself has no authentication. To share it, run it behind HTTPS and a GitHub login that admits only users whose **primary, verified
+GitHub email** is on one domain (default `dynatrace.com`). It uses [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (GitHub provider)
+behind Caddy, which gets a Let's Encrypt certificate automatically. Both are the `auth` compose profile.
+
+1. Pick a DNS name that points at the server (for example `sba.example.com`, an A record to its public IP).
+2. Create a GitHub OAuth App (GitHub > Settings > Developer settings > OAuth Apps > New): Homepage URL `https://sba.example.com`,
+   Authorization callback URL `https://sba.example.com/oauth2/callback`. Copy the client ID and generate a client secret.
+3. Run `./scripts/setup-env.sh`, answer **yes** to "Require GitHub login", and enter the host name, client ID and secret.
+   It writes `COMPOSE_PROFILES=auth`, generates the cookie secret, and forces `BIND_ADDR=127.0.0.1`.
+4. Firewall / security group: allow **only TCP 80 and 443** from the internet. Do not open 5173, 8002, 4317 or 4318.
+5. `docker compose up -d --build`, then open `https://sba.example.com`. You are sent to GitHub and, if your primary email matches, back to the app.
+
+Notes:
+- The check uses the *primary* email on the GitHub account and it must be *verified*. A `dynatrace.com` address that is only a secondary email does not qualify,
+  and users who have not granted the `user:email` scope are refused.
+- Everyone who gets in can use the admin page (fault injection, data reset). That is fine for a shared demo box, not for anything holding real data.
+- Sessions are cookies (about 7 days). To log out visit `/oauth2/sign_out`. To admit other domains add them as a comma-separated `AUTH_EMAIL_DOMAIN`.
+- **Without Docker** (Linux, macOS, Windows Git Bash): start the app (`./scripts/local.sh up`), then
+  `GITHUB_OAUTH_CLIENT_ID=... GITHUB_OAUTH_CLIENT_SECRET=... ./scripts/run-auth-proxy.sh` and open `http://localhost:4180` (not 5173).
+  Set the GitHub callback URL to `http://localhost:4180/oauth2/callback`. It downloads a checksum-verified oauth2-proxy into `.tools/`.
+  For a shared host put your own TLS terminator in front and set `AUTH_PUBLIC_URL=https://your.host`.
+- **Try it on localhost first** (any machine with Docker): use `localhost` as the host name and `https://localhost/oauth2/callback` as the GitHub callback URL.
+  Caddy issues a local self-signed certificate, so the browser warns once. To see the domain check refuse you, set `AUTH_EMAIL_DOMAIN=example.com` in `.env`
+  and run `docker compose up -d`; you should get "Permission Denied" after GitHub login.
+- A `nip.io`-style name works for Let's Encrypt in principle, but that shared domain is often rate-limited; prefer your own DNS name.
+
 ### Day-to-day
 
 ```bash

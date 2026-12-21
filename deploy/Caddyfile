@@ -1,0 +1,8 @@
+# TLS termination for the "auth" profile. Caddy gets and renews a Let's Encrypt certificate for PUBLIC_HOSTNAME automatically
+# (DNS must point at this server, ports 80 and 443 must be reachable from the internet).
+{$PUBLIC_HOSTNAME} {
+	encode gzip
+	reverse_proxy oauth2-proxy:4180 {
+		flush_interval -1
+	}
+}

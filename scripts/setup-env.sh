@@ -176,6 +176,25 @@ esac
 ask BIND_ADDR "Bind address for published ports (127.0.0.1 = this machine only, 0.0.0.0 = all interfaces)" "127.0.0.1"
 ask DEPLOYMENT_ENVIRONMENT "deployment.environment resource attribute" "demo"
 
+# 4) access control: HTTPS + GitHub login in front of the UI (the app itself has no authentication)
+auth_def="no"; case ",${CUR[COMPOSE_PROFILES]:-}," in *,auth,*) auth_def="yes" ;; esac
+choose _AUTH "Require GitHub login (only users whose primary GitHub email is on the allowed domain)" "$auth_def" no yes
+if [ "${VAL[_AUTH]}" = yes ]; then
+  ask PUBLIC_HOSTNAME "Public DNS name users will open, no https:// (must point at this server)"
+  ask GITHUB_OAUTH_CLIENT_ID "GitHub OAuth App client ID"
+  ask GITHUB_OAUTH_CLIENT_SECRET "GitHub OAuth App client secret" "" secret
+  ask AUTH_EMAIL_DOMAIN "Allowed email domain" "dynatrace.com"
+  VAL[OAUTH2_COOKIE_SECRET]="$(cur OAUTH2_COOKIE_SECRET "")"
+  [ -z "${VAL[OAUTH2_COOKIE_SECRET]}" ] && VAL[OAUTH2_COOKIE_SECRET]="$(head -c 32 /dev/urandom | base64 | tr -d '\n' | tr -- '+/' '-_')"
+  need PUBLIC_HOSTNAME "GitHub login"; need GITHUB_OAUTH_CLIENT_ID "GitHub login"; need GITHUB_OAUTH_CLIENT_SECRET "GitHub login"
+  case "${VAL[PUBLIC_HOSTNAME]}" in *://*|*/*) ERRORS+=("PUBLIC_HOSTNAME must be a bare host name such as sba.example.com (no scheme or path)") ;; esac
+  case "${VAL[PUBLIC_HOSTNAME]}" in *.*|localhost|"") ;; *) ERRORS+=("PUBLIC_HOSTNAME needs a real DNS name (Let's Encrypt cannot issue a certificate for '${VAL[PUBLIC_HOSTNAME]}')") ;; esac
+  if [ "${VAL[BIND_ADDR]}" != "127.0.0.1" ]; then
+    echo "note: GitHub login is on, so BIND_ADDR is forced to 127.0.0.1 (only the login proxy on 80/443 may be public)." >&2
+    VAL[BIND_ADDR]="127.0.0.1"
+  fi
+fi
+
 # ---------- check / write -----------------------------------------------------------------------------------------
 if [ "${#ERRORS[@]}" -gt 0 ]; then
   echo "Cannot continue:" >&2; printf '  - %s\n' "${ERRORS[@]}" >&2
@@ -189,6 +208,11 @@ summary() {
   case "$tel" in dynatrace|both) echo "  Dynatrace     : ${VAL[DT_OTLP_ENDPOINT]}, token $(mask "${VAL[DT_API_TOKEN]}")" ;; esac
   echo "  LLM           : ${VAL[_LLM_KIND]}${VAL[SBA_LLM_MODEL]:+ (${VAL[SBA_LLM_MODEL]})}"
   echo "  bind address  : ${VAL[BIND_ADDR]}"
+  if [ "${VAL[_AUTH]}" = yes ]; then
+    echo "  GitHub login  : on, https://${VAL[PUBLIC_HOSTNAME]}, only @${VAL[AUTH_EMAIL_DOMAIN]} (client ${VAL[GITHUB_OAUTH_CLIENT_ID]:0:4}..., secret $(mask "${VAL[GITHUB_OAUTH_CLIENT_SECRET]}"))"
+  else
+    echo "  GitHub login  : off (no authentication; keep the bind address on 127.0.0.1)"
+  fi
 }
 
 if [ "$CHECK_ONLY" = 1 ]; then echo "$ENV_FILE looks complete:"; summary; exit 0; fi
@@ -226,12 +250,27 @@ tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
   echo "# --- Runtime ---"
   echo "BIND_ADDR=$(q "${VAL[BIND_ADDR]}")"
   echo "DEPLOYMENT_ENVIRONMENT=$(q "${VAL[DEPLOYMENT_ENVIRONMENT]}")"
+  if [ "${VAL[_AUTH]}" = yes ]; then
+    echo
+    echo "# --- GitHub login (compose profile \"auth\": Caddy HTTPS + oauth2-proxy) ---"
+    echo "COMPOSE_PROFILES=auth"
+    for k in PUBLIC_HOSTNAME GITHUB_OAUTH_CLIENT_ID GITHUB_OAUTH_CLIENT_SECRET AUTH_EMAIL_DOMAIN OAUTH2_COOKIE_SECRET; do
+      echo "$k=$(q "${VAL[$k]}")"
+    done
+  fi
 } > "$tmp"
 chmod 600 "$tmp"
 mv "$tmp" "$ENV_FILE"
 
 echo "Wrote $ENV_FILE (mode 600):"; summary
 echo
+if [ "${VAL[_AUTH]}" = yes ]; then
+  echo "Next:  1) GitHub > Settings > Developer settings > OAuth Apps: Homepage URL https://${VAL[PUBLIC_HOSTNAME]}"
+  echo "          Authorization callback URL  https://${VAL[PUBLIC_HOSTNAME]}/oauth2/callback"
+  echo "       2) Security group / firewall: allow only TCP 80 and 443 from the internet (nothing else)"
+  echo "       3) docker compose up -d --build     then open https://${VAL[PUBLIC_HOSTNAME]}"
+else
 echo "Next:  docker compose up -d --build     then open http://localhost:5173"
+fi
 [ "$tel" = phoenix ] && echo "       (phoenix profile) docker compose --profile phoenix up -d --build   -> Phoenix UI on :6006"
 exit 0

@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import UserBadge from "./UserBadge";
+import { TopBar } from "./Layout";
+import { Back } from "./icons";
 import { activateScenario, clearFaults, getScenarios, resetDemo, type Scenario } from "./api";
 
 export default function Admin() {
@@ -36,23 +39,24 @@ export default function Admin() {
   };
 
   return (
-    <div className="app admin">
-      <header>
-        <div>
-          <h1>Demo controls</h1>
-          <p className="sub">Inject faults, then use the chat and compare Arize (AI quality) with Dynatrace (service health).</p>
+    <div className="shell">
+      <TopBar>
+        <UserBadge />
+        <a className="navlink" href="#/"><Back size={16} /><span>Back to chat</span></a>
+      </TopBar>
+      <div className="adminwrap">
+        <div className="pagehead">
+          <div>
+            <h1>Demo controls</h1>
+            <p>Inject faults, then use the chat and compare Arize (AI quality) with Dynatrace (service health).</p>
+          </div>
+          <span className={`status-pill ${active ? "on" : ""}`}>{active ? <>Active: <b>{active}</b></> : "No faults active"}</span>
         </div>
-        <div className="controls">
-          <a className="ghost linkbtn" href="#/">Back to chat</a>
-        </div>
-      </header>
-      <main>
         <div className="toolbar">
           <button className="ghost" disabled={busy !== null} onClick={() => act("clear", clearFaults, "All faults cleared.")}>Clear all faults</button>
           <button className="ghost danger" disabled={busy !== null}
             onClick={() => window.confirm("Reset balances, history and faults to the initial demo state?") &&
               act("reset", resetDemo, "Demo data reset and faults cleared.")}>Reset demo data</button>
-          <span className="status">{active ? <>Active: <b>{active}</b></> : "No faults active"}</span>
         </div>
         {note && <div className="note">{note}</div>}
         {error && <div className="error">{error}</div>}
@@ -74,7 +78,7 @@ export default function Admin() {
             </section>
           ))}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

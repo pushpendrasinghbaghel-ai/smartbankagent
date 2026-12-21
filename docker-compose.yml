@@ -125,6 +125,46 @@ services:
       agent-api:
         condition: service_healthy
 
+  # --- access control (profile "auth"): HTTPS + GitHub login in front of the UI ------------------------------
+  # Enabled by `./scripts/setup-env.sh` (answer yes to GitHub login), which writes COMPOSE_PROFILES=auth.
+  # Browser -> caddy (TLS, 80/443) -> oauth2-proxy (GitHub login, email-domain check) -> ui -> agent-api.
+  # With auth on keep BIND_ADDR=127.0.0.1 so the unauthenticated ports 5173/8002/4317/4318 are not reachable from outside.
+  caddy:
+    image: caddy:2
+    profiles: ["auth"]
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    ports:
+      - "80:80"      # ACME challenge + redirect to https
+      - "443:443"
+    depends_on:
+      - oauth2-proxy
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    profiles: ["auth"]
+    restart: unless-stopped
+    environment:
+      OAUTH2_PROXY_PROVIDER: github
+      OAUTH2_PROXY_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
+      OAUTH2_PROXY_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_COOKIE_SECRET:-}
+      # Only users whose PRIMARY, VERIFIED GitHub email is on this domain get in (default scope user:email).
+      OAUTH2_PROXY_EMAIL_DOMAINS: ${AUTH_EMAIL_DOMAIN:-dynatrace.com}
+      OAUTH2_PROXY_REDIRECT_URL: https://${PUBLIC_HOSTNAME:-localhost}/oauth2/callback
+      OAUTH2_PROXY_UPSTREAMS: http://ui:80
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"   # go straight to GitHub
+      OAUTH2_PROXY_UPSTREAM_TIMEOUT: 180s          # LLM turns can take a while (default is 30s)
+    depends_on:
+      - ui
+
   # --- tools: run on demand, e.g. `docker compose run --rm loadgen --users 3 --duration 120` ---------------
   loadgen:
     <<: *python-service
@@ -176,3 +216,4 @@ services:
 
 volumes:
   bankdata:
+  caddy_data:

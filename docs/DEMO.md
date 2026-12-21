@@ -175,6 +175,8 @@ change can be hidden in Arize with the filter `name != 'GET /admin/faults'`, or 
 
 ## Running on a remote host (for example EC2)
 
+- **Sharing with colleagues:** do not open 5173 to the internet. Turn on GitHub login (README, "Put it behind GitHub login"): `./scripts/setup-env.sh` and answer yes. Only ports 80 and 443 are then public, and only users whose primary verified GitHub email is `@dynatrace.com` get in.
+
 - Set `BIND_ADDR=0.0.0.0` in `.env` and recreate the containers (`docker compose up -d`; a plain restart does not change published ports). Confirm with `ss -ltn | grep 5173`: it must show `0.0.0.0:5173`.
 - Open only TCP 5173 (UI) in the security group, and only to your own IP. The admin API has no authentication, and the OTLP ports (4317, 4318) accept data from anyone, so keep those closed. Do not open "All TCP".
 - **Corporate VPNs often reset connections to non-standard ports.** The TCP connection opens and then drops ("connection was reset"), which looks like an AWS problem but is not. Test off the VPN, or use a tunnel: `ssh -L 5173:localhost:5173 <user>@<host>` and open `http://localhost:5173`.
