@@ -148,7 +148,7 @@ services:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
     profiles: ["auth"]
     restart: unless-stopped
-    environment:
+    environment: &oauth2-env
       OAUTH2_PROXY_PROVIDER: github
       OAUTH2_PROXY_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
       OAUTH2_PROXY_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-}
@@ -162,6 +162,24 @@ services:
       OAUTH2_PROXY_REVERSE_PROXY: "true"
       OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"   # go straight to GitHub
       OAUTH2_PROXY_UPSTREAM_TIMEOUT: 180s          # LLM turns can take a while (default is 30s)
+    depends_on:
+      - ui
+
+  # --- access control, plain-HTTP variant (profile "authhttp"): for a host with only an IP address / no certificate ---
+  # GitHub login still works (the password is entered on github.com over TLS), but the session cookie and chat traffic
+  # between the browser and this server are NOT encrypted. Use only on a locked-down demo box.
+  # Browser -> oauth2-proxy (port 80) -> ui -> agent-api.  PUBLIC_HOSTNAME is the IP or name users type (no scheme).
+  oauth2-proxy-http:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    profiles: ["authhttp"]
+    restart: unless-stopped
+    environment:
+      <<: *oauth2-env
+      OAUTH2_PROXY_REDIRECT_URL: http://${PUBLIC_HOSTNAME:-localhost}/oauth2/callback
+      OAUTH2_PROXY_COOKIE_SECURE: "false"
+      OAUTH2_PROXY_REVERSE_PROXY: "false"   # no trusted proxy in front: do not believe X-Forwarded-* headers
+    ports:
+      - "80:4180"
     depends_on:
       - ui
 

@@ -55,7 +55,7 @@ behind Caddy, which gets a Let's Encrypt certificate automatically. Both are the
 1. Pick a DNS name that points at the server (for example `sba.example.com`, an A record to its public IP).
 2. Create a GitHub OAuth App (GitHub > Settings > Developer settings > OAuth Apps > New): Homepage URL `https://sba.example.com`,
    Authorization callback URL `https://sba.example.com/oauth2/callback`. Copy the client ID and generate a client secret.
-3. Run `./scripts/setup-env.sh`, answer **yes** to "Require GitHub login", and enter the host name, client ID and secret.
+3. Run `./scripts/setup-env.sh`, answer **https** to "Require GitHub login" (or **http** for an IP-only host, see below), and enter the host name, client ID and secret.
    It writes `COMPOSE_PROFILES=auth`, generates the cookie secret, and forces `BIND_ADDR=127.0.0.1`.
 4. Firewall / security group: allow **only TCP 80 and 443** from the internet. Do not open 5173, 8002, 4317 or 4318.
 5. `docker compose up -d --build`, then open `https://sba.example.com`. You are sent to GitHub and, if your primary email matches, back to the app.
@@ -63,6 +63,10 @@ behind Caddy, which gets a Let's Encrypt certificate automatically. Both are the
 Notes:
 - The check uses the *primary* email on the GitHub account and it must be *verified*. A `dynatrace.com` address that is only a secondary email does not qualify,
   and users who have not granted the `user:email` scope are refused.
+- **No domain, only an IP (plain HTTP).** In `setup-env.sh` answer **http** instead of https and enter the public IP (use an Elastic IP). It writes
+  `COMPOSE_PROFILES=authhttp`: oauth2-proxy listens on port 80 with no Caddy. The GitHub callback URL is `http://<ip>/oauth2/callback`; allow only TCP 80.
+  The GitHub sign-in itself is still over TLS on github.com, but the session cookie and chat traffic to your server are **unencrypted**, so restrict port 80
+  to known source IPs and keep real data off the box. Re-run the script and pick https once you have a DNS name.
 - Everyone who gets in can use the admin page (fault injection, data reset). That is fine for a shared demo box, not for anything holding real data.
 - Sessions are cookies (about 7 days). To log out visit `/oauth2/sign_out`. To admit other domains add them as a comma-separated `AUTH_EMAIL_DOMAIN`.
 - **Without Docker** (Linux, macOS, Windows Git Bash): start the app (`./scripts/local.sh up`), then

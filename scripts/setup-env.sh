@@ -177,20 +177,29 @@ ask BIND_ADDR "Bind address for published ports (127.0.0.1 = this machine only, 
 ask DEPLOYMENT_ENVIRONMENT "deployment.environment resource attribute" "demo"
 
 # 4) access control: HTTPS + GitHub login in front of the UI (the app itself has no authentication)
-auth_def="no"; case ",${CUR[COMPOSE_PROFILES]:-}," in *,auth,*) auth_def="yes" ;; esac
-choose _AUTH "Require GitHub login (only users whose primary GitHub email is on the allowed domain)" "$auth_def" no yes
-if [ "${VAL[_AUTH]}" = yes ]; then
-  ask PUBLIC_HOSTNAME "Public DNS name users will open, no https:// (must point at this server)"
+auth_def="no"
+case ",${CUR[COMPOSE_PROFILES]:-}," in *,auth,*) auth_def="https" ;; *,authhttp,*) auth_def="http" ;; esac
+echo "GitHub login: 'https' needs a DNS name (Caddy gets a certificate); 'http' works with just an IP but is unencrypted." >&2
+choose _AUTH "Require GitHub login (only users whose primary GitHub email is on the allowed domain)" "$auth_def" no https http
+if [ "${VAL[_AUTH]}" != no ]; then
+  if [ "${VAL[_AUTH]}" = https ]; then
+    ask PUBLIC_HOSTNAME "Public DNS name users will open, no https:// (must point at this server)"
+  else
+    ask PUBLIC_HOSTNAME "Public IP or name users will open, no http:// (use an Elastic IP so it never changes)"
+  fi
   ask GITHUB_OAUTH_CLIENT_ID "GitHub OAuth App client ID"
   ask GITHUB_OAUTH_CLIENT_SECRET "GitHub OAuth App client secret" "" secret
   ask AUTH_EMAIL_DOMAIN "Allowed email domain" "dynatrace.com"
   VAL[OAUTH2_COOKIE_SECRET]="$(cur OAUTH2_COOKIE_SECRET "")"
   [ -z "${VAL[OAUTH2_COOKIE_SECRET]}" ] && VAL[OAUTH2_COOKIE_SECRET]="$(head -c 32 /dev/urandom | base64 | tr -d '\n' | tr -- '+/' '-_')"
   need PUBLIC_HOSTNAME "GitHub login"; need GITHUB_OAUTH_CLIENT_ID "GitHub login"; need GITHUB_OAUTH_CLIENT_SECRET "GitHub login"
-  case "${VAL[PUBLIC_HOSTNAME]}" in *://*|*/*) ERRORS+=("PUBLIC_HOSTNAME must be a bare host name such as sba.example.com (no scheme or path)") ;; esac
-  case "${VAL[PUBLIC_HOSTNAME]}" in *.*|localhost|"") ;; *) ERRORS+=("PUBLIC_HOSTNAME needs a real DNS name (Let's Encrypt cannot issue a certificate for '${VAL[PUBLIC_HOSTNAME]}')") ;; esac
+  case "${VAL[PUBLIC_HOSTNAME]}" in *://*|*/*) ERRORS+=("PUBLIC_HOSTNAME must be a bare host name or IP such as sba.example.com (no scheme or path)") ;; esac
+  case "${VAL[PUBLIC_HOSTNAME]}" in *.*|localhost|"") ;; *) ERRORS+=("PUBLIC_HOSTNAME needs a real DNS name or an IP (got '${VAL[PUBLIC_HOSTNAME]}')") ;; esac
+  if [ "${VAL[_AUTH]}" = https ]; then
+    case "${VAL[PUBLIC_HOSTNAME]}" in *[!0-9.]*|"") ;; *) ERRORS+=("HTTPS needs a DNS name, not an IP address; pick 'http' for an IP-only host") ;; esac
+  fi
   if [ "${VAL[BIND_ADDR]}" != "127.0.0.1" ]; then
-    echo "note: GitHub login is on, so BIND_ADDR is forced to 127.0.0.1 (only the login proxy on 80/443 may be public)." >&2
+    echo "note: GitHub login is on, so BIND_ADDR is forced to 127.0.0.1 (only the login proxy on port 80 (and 443 for https) may be public)." >&2
     VAL[BIND_ADDR]="127.0.0.1"
   fi
 fi
@@ -208,8 +217,8 @@ summary() {
   case "$tel" in dynatrace|both) echo "  Dynatrace     : ${VAL[DT_OTLP_ENDPOINT]}, token $(mask "${VAL[DT_API_TOKEN]}")" ;; esac
   echo "  LLM           : ${VAL[_LLM_KIND]}${VAL[SBA_LLM_MODEL]:+ (${VAL[SBA_LLM_MODEL]})}"
   echo "  bind address  : ${VAL[BIND_ADDR]}"
-  if [ "${VAL[_AUTH]}" = yes ]; then
-    echo "  GitHub login  : on, https://${VAL[PUBLIC_HOSTNAME]}, only @${VAL[AUTH_EMAIL_DOMAIN]} (client ${VAL[GITHUB_OAUTH_CLIENT_ID]:0:4}..., secret $(mask "${VAL[GITHUB_OAUTH_CLIENT_SECRET]}"))"
+  if [ "${VAL[_AUTH]}" != no ]; then
+    echo "  GitHub login  : on (${VAL[_AUTH]}), ${VAL[_AUTH]}://${VAL[PUBLIC_HOSTNAME]}, only @${VAL[AUTH_EMAIL_DOMAIN]} (client ${VAL[GITHUB_OAUTH_CLIENT_ID]:0:4}..., secret $(mask "${VAL[GITHUB_OAUTH_CLIENT_SECRET]}"))"
   else
     echo "  GitHub login  : off (no authentication; keep the bind address on 127.0.0.1)"
   fi
@@ -250,10 +259,10 @@ tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
   echo "# --- Runtime ---"
   echo "BIND_ADDR=$(q "${VAL[BIND_ADDR]}")"
   echo "DEPLOYMENT_ENVIRONMENT=$(q "${VAL[DEPLOYMENT_ENVIRONMENT]}")"
-  if [ "${VAL[_AUTH]}" = yes ]; then
+  if [ "${VAL[_AUTH]}" != no ]; then
     echo
-    echo "# --- GitHub login (compose profile \"auth\": Caddy HTTPS + oauth2-proxy) ---"
-    echo "COMPOSE_PROFILES=auth"
+    echo "# --- GitHub login (compose profile auth = Caddy HTTPS + oauth2-proxy, authhttp = oauth2-proxy on port 80) ---"
+    if [ "${VAL[_AUTH]}" = https ]; then echo "COMPOSE_PROFILES=auth"; else echo "COMPOSE_PROFILES=authhttp"; fi
     for k in PUBLIC_HOSTNAME GITHUB_OAUTH_CLIENT_ID GITHUB_OAUTH_CLIENT_SECRET AUTH_EMAIL_DOMAIN OAUTH2_COOKIE_SECRET; do
       echo "$k=$(q "${VAL[$k]}")"
     done
@@ -264,11 +273,11 @@ mv "$tmp" "$ENV_FILE"
 
 echo "Wrote $ENV_FILE (mode 600):"; summary
 echo
-if [ "${VAL[_AUTH]}" = yes ]; then
-  echo "Next:  1) GitHub > Settings > Developer settings > OAuth Apps: Homepage URL https://${VAL[PUBLIC_HOSTNAME]}"
-  echo "          Authorization callback URL  https://${VAL[PUBLIC_HOSTNAME]}/oauth2/callback"
-  echo "       2) Security group / firewall: allow only TCP 80 and 443 from the internet (nothing else)"
-  echo "       3) docker compose up -d --build     then open https://${VAL[PUBLIC_HOSTNAME]}"
+if [ "${VAL[_AUTH]}" != no ]; then
+  echo "Next:  1) GitHub > Settings > Developer settings > OAuth Apps: Homepage URL ${VAL[_AUTH]}://${VAL[PUBLIC_HOSTNAME]}"
+  echo "          Authorization callback URL  ${VAL[_AUTH]}://${VAL[PUBLIC_HOSTNAME]}/oauth2/callback"
+  echo "       2) Security group / firewall: allow only TCP 80 (and 443 for https), ideally from known IPs only; nothing else"
+  echo "       3) docker compose up -d --build     then open ${VAL[_AUTH]}://${VAL[PUBLIC_HOSTNAME]}"
 else
 echo "Next:  docker compose up -d --build     then open http://localhost:5173"
 fi
